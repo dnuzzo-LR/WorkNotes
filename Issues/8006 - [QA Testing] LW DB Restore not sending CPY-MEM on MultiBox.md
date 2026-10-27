@@ -571,24 +571,31 @@ M  T000BA COMPLD
 
 ---
 
-## Engineer RCA (2026-10-27, against inc54.1 @ ea21075aa)
+## Engineer RCA (2026-10-27, inc54.1 @ ea21075aa, verified on holmvm39/41)
 
-Two separate defects. The Lambda Unite and 1665 DMX reports do NOT share one cause.
+### Facts gathered from the boxes
+- `MULTI_BOX_EMS=1` and `SSH_BACKUP=1` on both boxes, and the EMS feature is present, so **MultiBoxEMS=1**. The FEP→BEP staging copy runs.
+- FEP trace `/usr/cnc/trace/cpymem.1` and `cpymem.4` show the whole restore lasted **~3.5 s (NE 1, 15:18:39→15:18:42.5)** and **~4.6 s (NE 4, 15:40:13.7→15:40:18.3)**. Both runs ended ~1 s after the last NE command. **No timeout.**
+- The restore's return value (`ret` printed in the restore-off TRACE, cpymem.c:1284) is **-1 = FAILURE**, not B_DTMO_ERR (121). This rules out the "reply not routed back" theory (A).
+- On the BEP, `/usr/cnc/ne_backups/000001` (mtime Sep 29 17:05) and `000004` (mtime **Oct 2 15:40**) are mode 700 and owned by cmm, nlink=3. Each holds a child directory created at restore time, so the `ssh mkdir` and at least the start of the `scp` ran.
+- The FEP backup dirs/files are cmm-owned 775/664, 25-byte sim files, readable.
+- Reproducing `scp -o BatchMode=yes -r -q SRC/ bep:DST/` (OpenSSH 8.7 FEP → 9.9 BEP) as dan works when DST is missing, and **nests** (`DST/x/x`) when DST already exists.
 
-### 1. 1665 DMX: 6-minute stall after RTRV-ULS (high confidence)
-- `cpymem_dmx_restore_sysctl` → `cpymem_dmx_iptunnel` (cpymem_dmx.c:566, 1914) sends `RTRV-ULS` when SSH_BACKUP is on and the NE is not the GNE.
-- `cpymem_sndrcv_wk` waits for a COMPLD **and** an event. `RTRV-ULS` is not on the "no follow-up event" list (cpymem_msg.c:745-850). `cpymem_dmx_got` (cpymem_dmx.c:1796) only sets got_evt on `REPT EVT COM ... CPY-MEM`.
-- Result: after the COMPLD it waits `restore_timeout` (6 min in shipped 3b2/data/cpymemd:236) for an event that never comes. It then times out, falls back to ftp, and continues to CPY-MEM. QA most likely stopped watching before then. This is not specific to MultiBox.
+### Root cause
+The Lambda Unite and DMX failures are the same thing. `cpymem_dmx_restore_sysctl` returns FAILURE from the MultiBoxEMS staging step `cpymem_copy_to_tmp` (cpymem_dmx.c:609-614 → cpymem.c:1944-1947). It returns after ED-STATE mcond=Y / RTRV-ULS and before CPY-MEM. The early return also skips `cpymem_rm_tmp`, which is why the BEP dirs are left behind. The DMX 6-minute RTRV-ULS stall theory is WRONG: NE 4 finished within 1 s of RTRV-ULS.
 
-### 2. Lambda Unite: stops between ED-STATE mcond=Y and CPY-MEM (config-dependent)
-Only two exits (cpymem_dmx.c:601-614). Which one applies depends on `MultiBoxEMS`. It is set only when the EMS feature is on, `MULTI_BOX_EMS=1` in sysdef, and the system is MultiBox (ddb_init.c:1203-1211).
-- **MultiBoxEMS=1** → the `cpymem_copy_to_tmp` scp from FEP to BEP fails (cpymem.c:1944-1947, stderr discarded). It fails fast, and the restore output shows `FAILED [scp ...]`.
-- **MultiBoxEMS=0** → the copy is skipped, so the only exit left is the ED-STATE `cpymem_sndrcv` returning non-SUCCESS. That means no reply reached cpymemd within `restore_lu_timeout` (20 min).
-- Either way the NE is left in **mcond=Y with no rollback**.
-- Latent bug: `cpymem_make_server_string` points the NE at the BEP IP whenever `MultiBoxEMS||MultiBox` (cpymem.c:2057), but staging only happens when `MultiBoxEMS`. With MultiBox=1 and MultiBoxEMS=0, CPY-MEM would point at a BEP that never received the file.
+Why `scp` reports failure: the files arrive on the BEP, so the leading hypothesis is that **`system()` returns -1/ECHILD because SIGCHLD is SIG_IGN in the cpymem process**:
+- `gui_restapi()` (cnc/userproc/src/gui_restapi.c:188) sets `signal(SIGCHLD, SIG_IGN)` in the USER process and never restores it.
+- gui.c:17591 then runs `system("/usr/cnc/bin/cpymem restore ...")`. SIG_IGN survives exec.
+- cpymem `main()` never resets SIGCHLD. `cpymem_10g.c:91` already applies a one-off `signal(SIGCHLD,SIG_DFL)` for the same class of problem.
+- Single box isn't affected because no `system()` result is checked between ED-STATE and CPY-MEM there.
+- NOT yet confirmed live: the USER processes checked today do not have SIGCHLD ignored, but none had gone through gui_restapi.
 
-### Data needed from holmvm39/41
-- `MULTI_BOX_EMS` value in sysdef on holmvm39
-- restore job error text, and the time from the ED-STATE COMPLD to the failure (seconds or ~20 min)
-- cpymemd trace on FEP (`Running [scp ...]`, `cpymem_copy_to_tmp return`, `recv_cpymem_cmd: TIMEOUT`)
-- `ls /usr/cnc/ne_backups/000001/` on holmvm41
+### To confirm (needs cmm or root on holmvm41)
+`ls -laR /usr/cnc/ne_backups/000001 /usr/cnc/ne_backups/000004`. If the `backup` file is present (and nested `1.x/1.x/` for NE 1), scp succeeded and system() lied.
+
+### Fix
+1. `cpymem.c main()`: `signal(SIGCHLD, SIG_DFL)` at startup. cpymem depends on system() exit codes everywhere.
+2. `cpymem_dmx_restore_sysctl`: stage before mcond=Y; send mcond=N on any failure after mcond=Y; call rm_tmp on every exit.
+3. `cpymem_copy_to_tmp`: copy into the parent dir (no nesting on retry), use the `file` arg instead of the global `File`, and stop discarding scp stderr.
+4. (separate) `gui_restapi`: restore the previous SIGCHLD disposition after fork, or reap with waitpid.
