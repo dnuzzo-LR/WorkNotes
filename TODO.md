@@ -1,17 +1,16 @@
 # Things I should be Working On
 
-_Updated 2026-10-22_
+_Updated 2026-10-29_
 
 ## Open netFLEX Issues Assigned to Me
 
 ### Customer Issue
 
-- [ ] [7693](https://github.com/lightriversoftware/netflex/issues/7693) (Sprint 23) — [SUPPORT] Description ATT: Ciena 5410/5430 will not maintain an UP link status on the fep with link UP on the bep
 - [ ] [8197](https://github.com/lightriversoftware/netflex/issues/8197) (No Sprint) — [SUPPORT] Charter: SSH GNEs never recover from auto-disable - old lan uses the login try on its closed session (LOGIN_TRYS=1)
 - [ ] [8210](https://github.com/lightriversoftware/netflex/issues/8210) (No Sprint) — [SUPPORT] Charter: GR 8h/12h stages (core/logs/misc) never transfer - grd interval timer + grd restarts
-- [ ] [8355](https://github.com/lightriversoftware/netflex/issues/8355) (No Sprint) — [SUPPORT] Description ATT: clan not coming up on any CISCO 4200 router on NG
-- [ ] [8399](https://github.com/lightriversoftware/netflex/issues/8399) (No Sprint) — [SUPPORT] Lumen National Nokia 1695 WSM backups fail at wsm_dbcheck validation on production
-- [ ] [8442](https://github.com/lightriversoftware/netflex/issues/8442) (Sprint 23) — [SUPPORT] AT&T ATFEEDD NOT WORKING ON 54.1.28 RH8 64BIT
+- [ ] [8580](https://github.com/lightriversoftware/netflex/issues/8580) (Sprint 24) — [SUPPORT] Charter: 5.4.1 upgrade does not install yaml-cpp - ncland exits 127, start respawns it ~11M times
+- [ ] [8607](https://github.com/lightriversoftware/netflex/issues/8607) (Sprint 24) — [SUPPORT] Description ATT: Duplicate clan_libssh procs on Cisco 4200 ROUTER
+- [ ] [8615](https://github.com/lightriversoftware/netflex/issues/8615) (Sprint 24) — [SUPPORT] Description ATT: clan status mismatch between fep and bep on nestat for CISCO 4200 Routers
 
 ### Planning
 
@@ -20,25 +19,25 @@ _Updated 2026-10-22_
 - [ ] [4051](https://github.com/lightriversoftware/netflex/issues/4051) (No Sprint) — [DEV][ATT - EPM/CNM RH8 32-bit Cloud Support]Geographic Redundancy on AT&T EPM/CNM [#353]
 - [ ] [6327](https://github.com/lightriversoftware/netflex/issues/6327) (No Sprint) — [DEV] Tool should handle New Installation - Single & Multi-box
 - [ ] [6328](https://github.com/lightriversoftware/netflex/issues/6328) (No Sprint) — [DEV] Tool should handle Upgrading servers - Single and Multi-box
-- [ ] [6329](https://github.com/lightriversoftware/netflex/issues/6329) (No Sprint) — [DEV] Tool should handle installing Patches - Single & Multi-box + UI patch install
+- [ ] [6329](https://github.com/lightriversoftware/netflex/issues/6329) (Sprint 24) — [DEV] Tool should handle installing Patches - Single & Multi-box + UI patch install
+- [ ] [8655](https://github.com/lightriversoftware/netflex/issues/8655) (No Sprint) — [SUPPORT][Charter: GR 8h/12h stages (core/logs/misc) never transfer - grd interval timer + grd restarts]psGrepPid library exits 1 on /proc read race (libutil) [#8210]
 
 ### Waiting on Customer
 
-- [ ] [8205](https://github.com/lightriversoftware/netflex/issues/8205) (Sprint 23) — [SUPPORT] MGNE not working correctly.   Not picking up RT's that are avaiable
+- [ ] [8205](https://github.com/lightriversoftware/netflex/issues/8205) (Sprint 24) — [SUPPORT] MGNE not working correctly.   Not picking up RT's that are avaiable
 
 ### Ready
 
 - [ ] [5726](https://github.com/lightriversoftware/netflex/issues/5726) (Sprint 23) — [DEV] ATT: Real time circuit feed via MQ
-- [ ] [5925](https://github.com/lightriversoftware/netflex/issues/5925) (Sprint 23) — [DEV] Problem RT keeps stalling the MGNE, triggering repeated LAN resets by nF
+- [ ] [5925](https://github.com/lightriversoftware/netflex/issues/5925) (Sprint 24) — [DEV] Problem RT keeps stalling the MGNE, triggering repeated LAN resets by nF
 
 ### In Progress
 
 - [ ] [353](https://github.com/lightriversoftware/netflex/issues/353) (Sprint 18) — [PROJECT] ATT - EPM/CNM RH8 32-bit Cloud Support
-- [ ] [6326](https://github.com/lightriversoftware/netflex/issues/6326) (Sprint 23) — [FEATURE] Create Customer Facing netFLEX Upgrade Tool
+- [ ] [6326](https://github.com/lightriversoftware/netflex/issues/6326) (Sprint 24) — [FEATURE] Create Customer Facing netFLEX Upgrade Tool
 
 ### Ready for QA
 
-- [ ] [360](https://github.com/lightriversoftware/netflex/issues/360) (Sprint 7) — [55][FEATURE] Modernize FEP/BEP Multi-box communications
 - [ ] [3758](https://github.com/lightriversoftware/netflex/issues/3758) (Sprint 13) — [DEV] retrofit will print to a log, but not to stdout, so it's missing from the upgrade logs
 - [ ] [3974](https://github.com/lightriversoftware/netflex/issues/3974) (Sprint 14) — [DEV] add more netypes to clan libssh support
 - [ ] [4143](https://github.com/lightriversoftware/netflex/issues/4143) (Sprint 14) — [DEV][Lumen Local TELLABS 532/530 NE type number 5 in nF is sending the incorrect login commands to the NE]Enhance lansim to support the login process on Tellabs 532/530 PDS NEs [#3862]
