@@ -128,7 +128,7 @@ License                                   [app DOWN — edits allowed]
   - **NE count = `NumNE`** — the limit the runtime NE check enforces (`chk_license`, cnc/utility/src/license.c:29-35)
   - **Users = `NumUsers`**
   - **NE types:** a filterable checkbox list of every type
-- **Advanced (collapsed):** all other `set` fields, including `NeAvail`, `NumWeightedNE`, `NumCusers` and `NumGusers` — — counts, feature flags, `version`, `text`. Watch bits and NE groups are shown read-only (see Non-goals).
+- **Advanced (collapsed):** all other `set` fields, including `NeAvail`, `NumWeightedNE`, `NumCusers` and `NumGusers` — counts, feature flags, `version`, `text`. Watch bits and NE groups are shown read-only (see Non-goals).
 - **Password field:**
   - Used on Review and on Save.
   - Never kept in the page after the request.
