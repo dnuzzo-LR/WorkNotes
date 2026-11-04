@@ -84,10 +84,10 @@ install, so typing the email's values in is hard to get wrong.
     numusers svcmax numcusers numgusers defmax atmax numsubnetworks numne numshelves
     numfdp numclan` (int), `numweightedne` (float), flags `dna pmexport tarentella
     ethernet physical groupnes gr mdh discover odc wso trial errigal`
-    (yes/no), `version` (≤20 chars), `text` (≤128 chars).
+    (yes/no), `version` (≤20 chars), `text` (≤127 bytes — 128-byte field needs a NUL).
     **Never call `set`, `ne` or `watch` with no argument** — they launch fzf on
     `/dev/tty`.
-  - **`license -M MM/DD/YYYY`** — sets `maint_expire_date` (also the trial end when
+  - **`license -n <file> -M MM/DD/YYYY`** — sets `maint_expire_date` (also the trial end when
     `Trial` is set); reads the password on stdin; switches to cmm (`mm_cmm()`);
     reloads shared memory afterwards (harmless/absent with the app down — verify).
   - **`license-migrate`** — upgrades an older on-disk format to v2. Exit **6 =
