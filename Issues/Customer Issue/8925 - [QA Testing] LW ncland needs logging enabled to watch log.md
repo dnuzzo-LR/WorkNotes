@@ -188,3 +188,44 @@ HIGH. There are no `log_msg` calls anywhere in `cnc/ncland/src`, while every leg
 <!-- RCA-CATEGORY: rca-cause:requirements -->
 
 
+
+=====ENGINEER RCA (verified 2026-11-10 against inc54.1 af4ce9061, worktree ~/Git/netflex-8925)=====
+
+## Root cause
+ncland never calls log_msg(). The watch log (/usr/cnc/logs/neNNNNNN) is written only by the logger, from
+LOG_QUEUE messages that carry that NE id (logger.c:740 writes to NeFds[neid] for any message whose ne matches).
+Legacy clan sends a TO_DCS_MSG for every request (clan.c:2164, 2526) and a FROM_DCS_MSG for every reply
+(clan.c:2398-2400, gated by quiet). The ncland port has no equivalent at any of its send points:
+- request:  ncland_worker.cpp:497 dispatch_cmd()
+- reply:    ncland_worker.cpp:682-731 handle_ne_data() (CS_CMD_PENDING), including the post_command hold path
+- timeout:  ncland_worker.cpp:842-856 (DENY "command timeout")
+- quiet:    ncland_proto.cpp:63 discards fields[3]
+This is a requirements gap in the port, not a regression.
+
+## Bot RCA: confirmed, with corrections
+1. Request logging in clan is NOT gated by quiet (clan.c:2164, 2526); only the reply is (2398). Match that.
+2. No hand-written prototype is needed: log_msg is declared extern "C" in include/msgscreen.h:585, which ncland.h:30 already includes.
+3. Password masking is not needed on the command path: logins are Lua-driven and never pass through dispatch_cmd.
+4. The bot missed the timeout DENY path. clan logs DENY replies too (clan.c:2530), so log it.
+5. Scope: ncland never attaches License, so Scope stays pointing at ScopeInit (-1). logProcMsg() is therefore always true
+   and never NULL-derefs. Production ncland already links ddb_init.o (through setFrameLinkStatus).
+6. Unit tests: ncland_test_qwrite.cpp stubs utillib symbols on purpose so that ddb_init.o is NOT pulled in.
+   Calling log_msg would pull lmsg.o, then Scope, then ddb_init.o into ncland_unit_tests. Add a log_msg stub
+   there; it doubles as the capture hook for the new tests.
+7. Size: log_msg recurses once per 10240-byte chunk (lmsg.c:68-76; MAX_NE_MSG_SIZE=10240). A 1 MB reply
+   (NCLAND_CMD_MAX_RESPONSE) means about 100 queue msgs and about 100 stack frames of 10 KB each. Cap the logged
+   reply (for example 64 KB plus a "[N bytes not logged]" marker).
+
+## Fix sketch
+- ncland.h conn_t: add `int quiet;` (Doxygen /**< */)
+- ncland_proto.cpp:63: `c->quiet = atoi(fields[3]);`
+- dispatch_cmd(), after a successful write: `ncland_watch_log(c, TO_DCS_MSG, "%s:%s", c->ctag, cmd)`, always
+- handle_ne_data(), after the had_error scan and before ncland_cmd_accum_free: log `full` (capped) as FROM_DCS if !quiet
+- timeout handler: log "<ctag>:DENY:command timeout" as FROM_DCS if !quiet
+- small helper ncland_watch_log() builds the proc name ("ncland" or c->pname-like "ncland NE <neid>") and calls
+  log_msg(..., SDI_PROC, c->neid). All callers are on the main epoll thread (log_msg is not thread-safe).
+- ncland_test_qwrite.cpp: stub log_msg that records the last (type, ne, msg); add tests: request logged with
+  quiet=0 and quiet=1; reply logged only with quiet=0; timeout DENY logged.
+
+## Patchbuild
+To confirm with Dan: likely rebuild ncland, restart ncland, no INC restart.
