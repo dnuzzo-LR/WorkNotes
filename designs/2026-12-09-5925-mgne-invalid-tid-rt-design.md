@@ -1,6 +1,6 @@
 # Issue #5925 — Problem RT stalls the MGNE, triggering repeated LAN resets
 
-**Status:** design, pending approval
+**Status:** approved — proceeding to implementation plan
 **Date:** 2026-12-09
 **Customer:** Lumen · **NE:** Infinera DTNx · **netype:** 51 (Generic TL1)
 **Milestone:** 5.5.0
@@ -116,36 +116,40 @@ backup or software download) and the quote-TID retry that runs first.
 - **Clamp?** Unlike `GNERTLOGINGAP` (clamped to 10s), this legitimately needs ~420s, so
   no low clamp. Consider a sane upper bound (e.g. ≤ 900s) to catch typos. *Builder call.*
 
-### 2. Suppress MGNE ping + reset while an RT is logging in (within grace)
+### 2. Extend the RT login wait (ticket #2) + suppress the MGNE reset while it runs
 
-Define a predicate **"an RT under this MGNE is mid-login and within grace"**:
-- An RT under this GNE has `LAN_LOGGING_IN` / `TL1_LAN_LOGGING_IN` set, **and**
-- `now - <that-RT's-login-sent-time> < RtLoginGrace`, **and** `RtLoginGrace > 0`.
+**Key insight — the two ticket items are one mechanism.** By default an RT is only in
+the "login outstanding" state (`LAN_LOGGING_IN`) for `WaitForLogin` seconds (default 60);
+at `lanalive.c:1208` (`if (ntime < WaitForLogin)`) netFLEX otherwise gives up —
+`TIME_OUT_LOGIN`, logs the RT out, marks it DOWN, clears the flag — and retries later. So
+the state flickers (60s on, gap, 60s on…) and would NOT hold for the 4–7 min stall. The
+fix for that flicker **is ticket item #2**: extend the RT login wait to `RtLoginGrace`.
+Extending the wait keeps `LAN_LOGGING_IN` set continuously for the whole window, which is
+exactly what makes the ping-suppression (#1) hold the whole time. The two reinforce each
+other; no separate durable-state machinery is needed.
 
-**Grace is per-outstanding-RT, measured from that RT's own login-sent time (decided).**
-The existing timestamps (`gne_last_rt_login`, tl1land `sess.gneLastRtLogin`,
-`last_down[pi]`) are *per-GNE / per-attempt* and get overwritten as the pacing loop
-cycles through RTs — reusing them would let a *healthy* RT logging in 30s later re-arm
-the window and keep a dead MGNE suppressed indefinitely, violating the anti-goal. So the
-window must key off the specific stalled RT. This needs a **dedicated per-RT
-"login-sent" timestamp** that is set when that RT's `ACT-USER` goes out and cleared when
-its login resolves (COMPLD/DENY/disable):
-- **lanalive:** a per-RT field (frame_link) or a small per-RT map in the process (one GNE
-  per process, so process-local per-RT state is fine).
-- **tl1land:** a per-RT timestamp (frame_link field or a `Tl1Session`-owned map keyed by
-  RT neid). Must not be file-static (multi-session).
+**Part 2a — extend the RT login wait (#2).** At the RT-login give-up check
+(`lanalive.c:1208`, and the tl1land equivalent RT-login `WaitForLogin` timeout), for a
+Generic-TL1 RT, wait up to `max(WaitForLogin, RtLoginGrace)` instead of `WaitForLogin`
+before declaring `TIME_OUT_LOGIN`. With `RtLoginGrace=0` (default) this is unchanged.
+The per-RT `acc_time` (login-sent stamp used by this check) is the window anchor — no new
+timestamp field required.
 
-**lanalive** (one GNE per process):
-- At the ping-send decision: if the predicate holds, defer the ping by pushing the GNE's
-  `acc_time` forward (same mechanism as `PingPauseSecs`) instead of sending `RTRV-HDR`.
-  *Best-effort:* lanalive's GNE ping is not a single tidy call (`send_ping(1,gne,1)` at
-  `:726`, with ping/`acc_time` handling spread across many `LAN_LOGGING_IN` branches).
-  If a clean single gate can't be found without risking the normal-case timing, **gating
-  the reset site alone is the mandatory, sufficient fix**; suppressing the send is a
-  nice-to-have.
-- At the reset decision (`lanalive.c:512`, `ping_tries >= PingRetries`): if the predicate
-  holds, skip `send_exit()` and reset/hold `ping_tries` so timeouts don't accumulate
-  across the window. **This reset-site gate is the mandatory core of part 2.**
+**Part 2b — suppress the MGNE ping/reset while an RT login is outstanding (#1).** The
+predicate is: *an RT under this MGNE has `LAN_LOGGING_IN`/`TL1_LAN_LOGGING_IN` set and
+`RtLoginGrace > 0`* (its boundedness now comes from 2a — once the wait elapses the flag
+clears and normal reset resumes, so a truly dead MGNE still resets).
+- **lanalive reset site** (`lanalive.c:512`, `ping_tries >= PingRetries`): if the
+  predicate holds, skip `send_exit()` and reset/hold `ping_tries` so timeouts don't
+  accumulate across the window. **This reset-site gate is the mandatory core of part 2b.**
+- **lanalive ping-send** (best-effort): if the predicate holds, defer the ping by pushing
+  the GNE's `acc_time` forward (`PingPauseSecs` mechanism) instead of sending `RTRV-HDR`.
+  lanalive's GNE ping path is scattered across many `LAN_LOGGING_IN` branches; if a clean
+  single gate can't be found without risking normal-case timing, the reset-site gate
+  alone is sufficient and send-suppression is a nice-to-have.
+- **tl1land**: in `ring_tick()` (`:7947-7961`) skip the GNE ping send when the predicate
+  holds; in `tl1_ping_timeout(... isGne=true)` (`:7899`) treat the timeout as
+  "retry next cycle" instead of `disconnect_session(PING_FAILED)` when the predicate holds.
 
 **tl1land** (multi-session):
 - Add a per-session timestamp (e.g. `time_t rtLoginGraceStart` in `Tl1Session`), set when
@@ -198,15 +202,10 @@ stops re-triggering the cycle. Together they end the reset loop.
 
 ## Risks / things to verify
 
-- **[LOAD-BEARING] Does the stalled RT stay "login outstanding" for the whole 4–7 min?**
-  The grace predicate keys off the RT being in `LAN_LOGGING_IN` / `TL1_LAN_LOGGING_IN`
-  continuously for the stall. If the `WaitForLogin`/retry/pacing machinery clears or
-  re-enters that state mid-stall, the predicate goes false, the ping resumes, and the MGNE
-  resets anyway — the fix silently doesn't work for the real scenario. If so, the predicate
-  needs a dedicated "ACT-USER sent, awaiting reply" state that survives the retry
-  machinery (and the per-RT login-sent timestamp from part 2 can anchor it). **Must be
-  validated against the real DTNx stall (support/Bob, or a trace) before or early in
-  implementation.** This is the top implementation risk.
+- **[RESOLVED] Does the stalled RT stay "login outstanding" for the whole 4–7 min?** By
+  default no — `LAN_LOGGING_IN` only lives `WaitForLogin` (~60s) before the give-up at
+  `lanalive.c:1208`. Part 2a extends that wait to `RtLoginGrace`, which holds the state
+  for the whole window. So the predicate is kept true *by the fix itself*, not assumed.
 - **"INPUT, INVALID TARGET IDENTIFIER" ⇒ `IITA` with a `ZT` ctag.** The TL1 DENY carries
   the `IITA` error-code mnemonic (the detector matches on `strstr(msg,"IITA")`) and echoes
   the `ZT<neid>` ctag netFLEX put on the RT `ACT-USER`. Expected to match; sanity-check
@@ -224,7 +223,7 @@ Grace semantics — per-outstanding-RT, not re-armable by other RTs.
 ## What's left to the builder
 
 - Exact predicate helper and where to hoist it so both the ping-send and reset sites call it.
-- The concrete field/structure for the dedicated per-RT login-sent timestamp in each daemon.
+- The exact tl1land RT-login `WaitForLogin` give-up site (lanalive `:1208` equivalent) to extend.
 - Upper-bound clamp value for `RTLOGINGRACE`.
 - Doxygen headers for any new functions; `.ping` sample/docs updated for the new keyword.
 - Tests (TDD): default-off = no behavior change; grace suppresses reset within window;
