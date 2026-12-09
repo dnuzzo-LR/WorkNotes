@@ -128,17 +128,32 @@ Extending the wait keeps `LAN_LOGGING_IN` set continuously for the whole window,
 exactly what makes the ping-suppression (#1) hold the whole time. The two reinforce each
 other; no separate durable-state machinery is needed.
 
-**Part 2a — extend the RT login wait (#2).** At the RT-login give-up check
-(`lanalive.c:1208`, and the tl1land equivalent RT-login `WaitForLogin` timeout), for a
-Generic-TL1 RT, wait up to `max(WaitForLogin, RtLoginGrace)` instead of `WaitForLogin`
-before declaring `TIME_OUT_LOGIN`. With `RtLoginGrace=0` (default) this is unchanged.
-The per-RT `acc_time` (login-sent stamp used by this check) is the window anchor — no new
-timestamp field required.
+**Grace anchor — a dedicated per-RT "login-outstanding-since" timestamp.** Neither
+daemon has a stable existing anchor: lanalive's `acc_time` and tl1land's `last_down[pi]`
+are both overwritten by the ping/retry machinery each cycle. So add one per-RT field,
+set when the RT's login first goes outstanding (clear→set of `LAN_LOGGING_IN` /
+`TL1_LAN_LOGGING_IN`) and cleared when the login resolves (COMPLD / DENY / disable). This
+single anchor drives both 2a and 2b and makes the window bounded and non-re-armable by
+other RTs.
+
+**Part 2a — don't give up on the RT login before grace elapses (#2).** The two daemons
+give up differently:
+- **lanalive** `:1208` (`if (ntime < WaitForLogin)`): otherwise `TIME_OUT_LOGIN`, log out,
+  mark DOWN, clear the flag at ~60s.
+- **tl1land** has no per-RT login-wait timeout; `tl1_rt_login` (`:7507`) re-sends every
+  `rtDelay` and gives up via the `login_trys >= loginTrys` cap (`:7515`) → auto-disable.
+
+For a Generic-TL1 RT with `RtLoginGrace > 0`, **suppress the give-up while
+`now - anchor < RtLoginGrace`** (lanalive: don't take the `:1208` timeout branch; tl1land:
+don't trip the `:7515` cap / don't count the attempt). This keeps the RT "logging in" for
+the whole window so the slow `ACT-USER` reply (COMPLD or the IITA) can arrive. With
+`RtLoginGrace = 0` (default) behavior is unchanged.
 
 **Part 2b — suppress the MGNE ping/reset while an RT login is outstanding (#1).** The
-predicate is: *an RT under this MGNE has `LAN_LOGGING_IN`/`TL1_LAN_LOGGING_IN` set and
-`RtLoginGrace > 0`* (its boundedness now comes from 2a — once the wait elapses the flag
-clears and normal reset resumes, so a truly dead MGNE still resets).
+predicate is: *some RT under this MGNE has its login outstanding and
+`now - anchor < RtLoginGrace`* (with `RtLoginGrace > 0`). Bounded by the same anchor as
+2a — once grace elapses the predicate goes false and normal reset resumes, so a truly dead
+MGNE still resets.
 - **lanalive reset site** (`lanalive.c:512`, `ping_tries >= PingRetries`): if the
   predicate holds, skip `send_exit()` and reset/hold `ping_tries` so timeouts don't
   accumulate across the window. **This reset-site gate is the mandatory core of part 2b.**
@@ -203,9 +218,10 @@ stops re-triggering the cycle. Together they end the reset loop.
 ## Risks / things to verify
 
 - **[RESOLVED] Does the stalled RT stay "login outstanding" for the whole 4–7 min?** By
-  default no — `LAN_LOGGING_IN` only lives `WaitForLogin` (~60s) before the give-up at
-  `lanalive.c:1208`. Part 2a extends that wait to `RtLoginGrace`, which holds the state
-  for the whole window. So the predicate is kept true *by the fix itself*, not assumed.
+  default no — lanalive gives up at `WaitForLogin` (~60s, `:1208`); tl1land re-sends every
+  `rtDelay` and gives up at the `login_trys` cap (`:7515`). Part 2a suppresses both give-ups
+  while `now - anchor < RtLoginGrace`, holding the state for the whole window. So the
+  predicate is kept true *by the fix itself*, not assumed.
 - **"INPUT, INVALID TARGET IDENTIFIER" ⇒ `IITA` with a `ZT` ctag.** The TL1 DENY carries
   the `IITA` error-code mnemonic (the detector matches on `strstr(msg,"IITA")`) and echoes
   the `ZT<neid>` ctag netFLEX put on the RT `ACT-USER`. Expected to match; sanity-check
@@ -223,7 +239,7 @@ Grace semantics — per-outstanding-RT, not re-armable by other RTs.
 ## What's left to the builder
 
 - Exact predicate helper and where to hoist it so both the ping-send and reset sites call it.
-- The exact tl1land RT-login `WaitForLogin` give-up site (lanalive `:1208` equivalent) to extend.
+- The concrete per-RT anchor field in each daemon (frame_link field vs. session-owned map).
 - Upper-bound clamp value for `RTLOGINGRACE`.
 - Doxygen headers for any new functions; `.ping` sample/docs updated for the new keyword.
 - Tests (TDD): default-off = no behavior change; grace suppresses reset within window;
